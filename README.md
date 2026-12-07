@@ -32,4 +32,4 @@ Requires Python 3 (standard library only) and a Nerd Font for the icon.
 
 ## Contact
 
-Dmitri Tchemski — tchemski@gmail.com
+Open an issue: https://github.com/tchemski/gmail-notify/issues
