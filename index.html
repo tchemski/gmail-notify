@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gmail-notify</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 720px; margin: 3rem auto; padding: 0 1.2rem;
+         font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { margin-bottom: .2rem; }
+  .sub { opacity: .7; margin-top: 0; }
+  code { background: rgba(127,127,127,.15); padding: .1em .35em; border-radius: 4px; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid rgba(127,127,127,.3);
+           font-size: .9em; opacity: .8; }
+  a { color: #0b62c4; }
+</style>
+</head>
+<body>
+<h1>gmail-notify</h1>
+<p class="sub">A small personal utility for a Linux desktop.</p>
+
+<p><strong>gmail-notify</strong> shows the number of unread Gmail messages in the
+<a href="https://github.com/Alexays/Waybar">Waybar</a> panel on a Sway desktop.
+It is a personal, non-commercial tool, written by and for its author
+(Dmitri Tchemski), and runs entirely on the author's own computer.</p>
+
+<h2>What it does</h2>
+<ul>
+  <li>Connects to Gmail over IMAP (<code>imap.gmail.com</code>, port 993, TLS)
+      using OAuth&nbsp;2.0 credentials that the account owner grants once.</li>
+  <li>Reads only the <em>number</em> of unread messages in the inbox.</li>
+  <li>Stores the OAuth token locally on the same machine
+      (<code>~/.config/gmail-notify/oauth-token.json</code>, file mode 600).</li>
+  <li>Shows the count in the panel and raises a local desktop notification
+      when the count increases.</li>
+</ul>
+
+<h2>What it does not do</h2>
+<ul>
+  <li>It does not read, copy, store or transmit the contents of any email.</li>
+  <li>It does not send any data anywhere except to Gmail itself.</li>
+  <li>It has no analytics, no tracking, no advertising, and shares nothing
+      with third parties.</li>
+</ul>
+
+<h2>Source code</h2>
+<p>The full source is public and auditable:
+<a href="https://github.com/tchemski/gmail-notify">github.com/tchemski/gmail-notify</a>.</p>
+
+<footer>
+  <a href="privacy.html">Privacy policy</a> ·
+  <a href="terms.html">Terms of use</a> ·
+  Contact: <a href="mailto:tchemski@gmail.com">tchemski@gmail.com</a>
+</footer>
+</body>
+</html>
