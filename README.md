@@ -11,6 +11,11 @@ stores the OAuth token on the same machine (`~/.config/gmail-notify/`).
 - No data collection, no analytics, no third parties.
 - Email contents are never read, copied or transmitted.
 
+## Installation
+
+See [INSTALL.md](INSTALL.md) for the full setup: OAuth client in Google Cloud,
+the Waybar module, styling and troubleshooting.
+
 ## Pages
 
 This repository also hosts the app's public pages via GitHub Pages:

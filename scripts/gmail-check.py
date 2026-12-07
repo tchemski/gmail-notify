@@ -10,11 +10,19 @@
 
 Выводит JSON для Waybar и шлёт mako-уведомление, когда
 количество непрочитанных увеличилось.
+
+С флагом --reset (на клик по значку): счётчик обнуляется и уведомления
+Gmail закрываются. Следующая реальная проверка произойдёт не раньше чем
+через GUARD секунд, а штатная — через INTERVAL от повторного запуска
+(сигнал Waybar перезапускает таймер модуля).
 """
 import imaplib
 import json
+import re
 import ssl
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 CONF = Path.home() / ".config/gmail-notify"
@@ -22,8 +30,24 @@ CRED = CONF / "credentials"
 OAUTH_TOKEN = CONF / "oauth-token.json"
 OAUTH_HELPER = Path.home() / ".config/sway/scripts/gmail-oauth.py"
 STATE = Path.home() / ".cache/gmail-notify/last_count"
+RESET_STAMP = Path.home() / ".cache/gmail-notify/reset_at"
+WAYBAR_CONFIG = Path.home() / ".config/waybar/config.jsonc"
 IMAP_HOST = "imap.gmail.com"
 ICON = "\uf0e0"  #  (Nerd Font: fa-envelope)
+
+
+def get_interval(default=300):
+    """Берём interval модуля из конфига Waybar — единый источник истины."""
+    try:
+        src = re.sub(r"^\s*//.*$", "", WAYBAR_CONFIG.read_text(), flags=re.M)
+        cfg = json.loads(src)
+        return int(cfg.get("custom/gmail", {}).get("interval", default))
+    except Exception:
+        return default
+
+
+INTERVAL = get_interval()
+GUARD = INTERVAL // 2  # окно после сброса, в котором проверка не выполняется
 
 # Какие вкладки-категории Gmail считать (запросы Gmail-поиска).
 # «Несортированные» = primary, «Оповещения» = updates.
@@ -35,6 +59,24 @@ TARGETS = [
 
 def out(text, tooltip, cls="normal"):
     print(json.dumps({"text": text, "tooltip": tooltip, "class": cls}))
+
+
+def read_int(path):
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def dismiss_gmail_notifications():
+    """Закрыть в mako только уведомления приложения Gmail."""
+    try:
+        res = subprocess.run(["makoctl", "list", "-j"], capture_output=True, text=True)
+        for note in json.loads(res.stdout or "[]"):
+            if note.get("app_name") == "Gmail":
+                subprocess.run(["makoctl", "dismiss", "-n", str(note["id"])], check=False)
+    except Exception:
+        pass
 
 
 def load_creds():
@@ -67,6 +109,19 @@ def main():
                   "(OAuth, без 2FA) или создай credentials с паролем приложения")
         return
 
+    # --reset (клик по значку): обнулить счётчик, не обращаясь к Gmail
+    if "--reset" in sys.argv:
+        RESET_STAMP.write_text(str(int(time.time())))
+        STATE.write_text("0")
+        dismiss_gmail_notifications()
+        out(ICON, f"Gmail: счётчик сброшен, следующая проверка через ~{INTERVAL // 60} мин", "no-mail")
+        return
+
+    # Сразу после сброса не проверяем: пользователь ещё не успел прочитать письма
+    if RESET_STAMP.exists() and time.time() - read_int(RESET_STAMP) < GUARD:
+        out(ICON, "Gmail: счётчик сброшен, жду следующей проверки", "no-mail")
+        return
+
     try:
         with imaplib.IMAP4_SSL(IMAP_HOST, 993,
                               ssl_context=ssl.create_default_context()) as imap:
@@ -93,10 +148,7 @@ def main():
 
     # Уведомление только при росте числа непрочитанных
     if STATE.exists():
-        try:
-            last = int(STATE.read_text().strip())
-        except ValueError:
-            last = 0
+        last = read_int(STATE)
         if count > last:
             subprocess.run(
                 ["notify-send", "-a", "Gmail", "-i", "mail-message-new",
@@ -107,7 +159,7 @@ def main():
     STATE.write_text(str(count))
 
     text = f"{ICON} {count}" if count else ICON
-    tooltip = f"Gmail ({email}): {breakdown} — всего {count}" if count else f"Gmail ({email}): нет новой почты"
+    tooltip = f"Gmail ({email}): {breakdown} — непрочитанных {count}" if count else f"Gmail ({email}): нет новой почты"
     out(text, tooltip, "has-mail" if count else "no-mail")
 
 
