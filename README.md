@@ -25,6 +25,8 @@ This repository also hosts the app's public pages via GitHub Pages:
   refreshes the access token automatically.
 - `scripts/gmail-check.py` — IMAP check for Waybar (also supports an app
   password via `~/.config/gmail-notify/credentials`).
+- `scripts/gmail-mark-read.py` — bulk-mark messages as read over IMAP
+  (dry-run by default, `--yes` to apply).
 
 Requires Python 3 (standard library only) and a Nerd Font for the icon.
 

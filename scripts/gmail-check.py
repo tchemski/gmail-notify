@@ -25,6 +25,13 @@ STATE = Path.home() / ".cache/gmail-notify/last_count"
 IMAP_HOST = "imap.gmail.com"
 ICON = "\uf0e0"  #  (Nerd Font: fa-envelope)
 
+# Какие вкладки-категории Gmail считать (запросы Gmail-поиска).
+# «Несортированные» = primary, «Оповещения» = updates.
+TARGETS = [
+    ("Несортированные", "category:primary is:unread in:inbox"),
+    ("Оповещения", "category:updates is:unread in:inbox"),
+]
+
 
 def out(text, tooltip, cls="normal"):
     print(json.dumps({"text": text, "tooltip": tooltip, "class": cls}))
@@ -72,8 +79,14 @@ def main():
                     return
                 imap.login(email, password)
             imap.select("INBOX", readonly=True)
-            _, data = imap.search(None, "UNSEEN")
-            count = len(data[0].split()) if data and data[0] else 0
+            counts = []
+            for label, query in TARGETS:
+                typ, data = imap.search(None, "X-GM-RAW", f'"{query}"')
+                if typ != "OK":
+                    raise RuntimeError(f"поиск не удался: {query}")
+                counts.append((label, len(data[0].split()) if data and data[0] else 0))
+            count = sum(c for _, c in counts)
+            breakdown = ", ".join(f"{label}: {c}" for label, c in counts)
     except Exception as exc:
         out(f"{ICON} !", f"Gmail: ошибка: {exc}", "error")
         return
@@ -94,7 +107,7 @@ def main():
     STATE.write_text(str(count))
 
     text = f"{ICON} {count}" if count else ICON
-    tooltip = f"Gmail ({email}): непрочитанных {count}" if count else f"Gmail ({email}): нет новой почты"
+    tooltip = f"Gmail ({email}): {breakdown} — всего {count}" if count else f"Gmail ({email}): нет новой почты"
     out(text, tooltip, "has-mail" if count else "no-mail")
 
 
