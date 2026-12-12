@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Gmail unread checker для Waybar.
+"""Gmail unread checker — модуль Waybar (непрерывный процесс).
 
-Два способа авторизации (используется тот, что настроен):
-  1. OAuth2 без 2FA: ~/.config/gmail-notify/oauth-token.json
-     (получить: gmail-oauth.py auth)
-  2. Пароль приложения (требует 2FA): ~/.config/gmail-notify/credentials
-         EMAIL=you@gmail.com
-         APP_PASSWORD=xxxxxxxxxxxxxxxx
+Waybar обновляет модуль по каждой строке stdout нашего процесса
+(continuous script), не перезапуская его. Проверка почты идёт по
+внутреннему таймеру раз в `poll_interval` секунд (из конфига Waybar).
+Клик по иконке посылает SIGUSR1: сбрасывает счётчик и печатает 0,
+НЕ обращаясь к Gmail и не перезапуская процесс.
 
-Выводит JSON для Waybar и шлёт mako-уведомление, когда
-количество непрочитанных увеличилось.
+Авторизация (выбор по файлам в ~/.config/gmail-notify/):
+  1. OAuth2 без 2FA: oauth-token.json (получить: gmail-oauth.py auth)
+  2. Пароль приложения (требует 2FA): credentials — EMAIL=/APP_PASSWORD=
 
-С флагом --reset (на клик по значку): счётчик обнуляется и уведомления
-Gmail закрываются. Следующая реальная проверка произойдёт не раньше чем
-через GUARD секунд, а штатная — через INTERVAL от повторного запуска
-(сигнал Waybar перезапускает таймер модуля).
+Режимы:
+  --daemon   непрерывный процесс (используется Waybar)
+  --reset    одноразовый сброс (для ручного вызова)
+  (без флагов) одноразовая проверка (для ручного вызова)
 """
 import imaplib
 import json
+import os
 import re
+import signal
 import ssl
 import subprocess
 import sys
@@ -30,24 +32,24 @@ CRED = CONF / "credentials"
 OAUTH_TOKEN = CONF / "oauth-token.json"
 OAUTH_HELPER = Path.home() / ".config/sway/scripts/gmail-oauth.py"
 STATE = Path.home() / ".cache/gmail-notify/last_count"
-RESET_STAMP = Path.home() / ".cache/gmail-notify/reset_at"
+LAST_CHECK = Path.home() / ".cache/gmail-notify/last_check"
+PID_FILE = Path.home() / ".cache/gmail-notify/daemon.pid"
 WAYBAR_CONFIG = Path.home() / ".config/waybar/config.jsonc"
 IMAP_HOST = "imap.gmail.com"
 ICON = "\uf0e0"  #  (Nerd Font: fa-envelope)
 
 
 def get_interval(default=300):
-    """Берём interval модуля из конфига Waybar — единый источник истины."""
+    """Интервал опроса берём из конфига Waybar — единый источник истины."""
     try:
         src = re.sub(r"^\s*//.*$", "", WAYBAR_CONFIG.read_text(), flags=re.M)
         cfg = json.loads(src)
-        return int(cfg.get("custom/gmail", {}).get("interval", default))
+        return int(cfg.get("custom/gmail", {}).get("poll_interval", default))
     except Exception:
         return default
 
 
 INTERVAL = get_interval()
-GUARD = INTERVAL // 2  # окно после сброса, в котором проверка не выполняется
 
 # Какие вкладки-категории Gmail считать (запросы Gmail-поиска).
 # «Несортированные» = primary, «Оповещения» = updates.
@@ -58,7 +60,7 @@ TARGETS = [
 
 
 def out(text, tooltip, cls="normal"):
-    print(json.dumps({"text": text, "tooltip": tooltip, "class": cls}))
+    print(json.dumps({"text": text, "tooltip": tooltip, "class": cls}), flush=True)
 
 
 def read_int(path):
@@ -103,23 +105,11 @@ def oauth_login(imap):
     return tok.get("email")
 
 
-def main():
+def check_once():
+    """Один опрос Gmail: считаем, уведомляем о росте, печатаем JSON."""
     if not CRED.exists() and not OAUTH_TOKEN.exists():
         out(ICON, "Gmail: нет авторизации. Запусти gmail-oauth.py auth "
                   "(OAuth, без 2FA) или создай credentials с паролем приложения")
-        return
-
-    # --reset (клик по значку): обнулить счётчик, не обращаясь к Gmail
-    if "--reset" in sys.argv:
-        RESET_STAMP.write_text(str(int(time.time())))
-        STATE.write_text("0")
-        dismiss_gmail_notifications()
-        out(ICON, f"Gmail: счётчик сброшен, следующая проверка через ~{INTERVAL // 60} мин", "no-mail")
-        return
-
-    # Сразу после сброса не проверяем: пользователь ещё не успел прочитать письма
-    if RESET_STAMP.exists() and time.time() - read_int(RESET_STAMP) < GUARD:
-        out(ICON, "Gmail: счётчик сброшен, жду следующей проверки", "no-mail")
         return
 
     try:
@@ -152,16 +142,58 @@ def main():
         if count > last:
             subprocess.run(
                 ["notify-send", "-a", "Gmail", "-i", "mail-message-new",
-                 "Новая почта Gmail",
-                 f"Непрочитанных: {count}"],
+                 "Новая почта Gmail", f"Непрочитанных: {count}"],
                 check=False,
             )
     STATE.write_text(str(count))
+    LAST_CHECK.write_text(str(int(time.time())))
 
     text = f"{ICON} {count}" if count else ICON
     tooltip = f"Gmail ({email}): {breakdown} — непрочитанных {count}" if count else f"Gmail ({email}): нет новой почты"
     out(text, tooltip, "has-mail" if count else "no-mail")
 
 
+def reset():
+    """Сброс по клику: обнулить, закрыть уведомления, НЕ трогать Gmail."""
+    STATE.write_text("0")
+    dismiss_gmail_notifications()
+    out(ICON, f"Gmail: счётчик сброшен, следующая проверка через ~{INTERVAL // 120} мин", "no-mail")
+
+
+def daemon():
+    # Завершаем предыдущий экземпляр, если Waybar перезапустился вместе с модулем
+    if PID_FILE.exists():
+        old = read_int(PID_FILE)
+        if old and old != os.getpid():
+            try:
+                os.kill(old, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PID_FILE.write_text(str(os.getpid()))
+
+    state = {"next_check": 0.0}
+
+    def on_reset(_signum, _frame):
+        state["next_check"] = time.monotonic() + INTERVAL // 2  # опрос через полинтервала от клика
+        reset()
+
+    signal.signal(signal.SIGUSR1, on_reset)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    check_once()                                  # стартовое значение
+    state["next_check"] = time.monotonic() + INTERVAL
+    while True:
+        time.sleep(1)
+        if time.monotonic() >= state["next_check"]:
+            state["next_check"] = time.monotonic() + INTERVAL
+            check_once()
+
+
 if __name__ == "__main__":
-    main()
+    if "--daemon" in sys.argv:
+        daemon()
+    elif "--reset" in sys.argv:
+        reset()
+    else:
+        check_once()
